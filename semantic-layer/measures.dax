@@ -1,0 +1,189 @@
+// ================================================================
+// SEMANTIC LAYER — DAX MEASURES
+// Financial P&L and Sales Analytics Dashboard
+// ----------------------------------------------------------------
+// Organized into a measure table ("_Measures") with display folders.
+// All measures reference the star schema in star_schema.md.
+// Formatting strings assume USD; change the currency symbol as needed.
+// ================================================================
+
+
+// ============================================================
+// FOLDER: 01. Revenue
+// ============================================================
+
+Total Revenue =
+SUM ( FactRevenue[Sales Amount] )
+
+Total Orders =
+DISTINCTCOUNT ( FactRevenue[Order Number] )
+
+Total Units Sold =
+SUM ( FactRevenue[Qty Items] )
+
+Average Order Value =
+DIVIDE ( [Total Revenue], [Total Orders] )
+
+Average Selling Price =
+DIVIDE ( [Total Revenue], [Total Units Sold] )
+
+Revenue PY =
+CALCULATE ( [Total Revenue], SAMEPERIODLASTYEAR ( DimDate[Date] ) )
+// Returns BLANK for FY2019-only models with a single year loaded;
+// included so the measure is ready the moment a second fiscal year
+// of Revenue.xlsx is appended to FactRevenue.
+
+Revenue MTD =
+TOTALMTD ( [Total Revenue], DimDate[Date] )
+
+Revenue YTD =
+TOTALYTD ( [Total Revenue], DimDate[Date] )
+
+Revenue Prior Month =
+CALCULATE ( [Total Revenue], DATEADD ( DimDate[Date], -1, MONTH ) )
+
+Revenue MoM Growth % =
+DIVIDE ( [Total Revenue] - [Revenue Prior Month], [Revenue Prior Month] )
+
+
+// ============================================================
+// FOLDER: 02. Cost & Margin
+// ============================================================
+
+Total COGS =
+SUMX (
+    FactRevenue,
+    FactRevenue[Qty Items]
+        * RELATED ( DimProduct[Unit Cost] )
+)
+// Relies on the FactRevenue[Product Key] -> DimProduct[Product Key]
+// relationship built in powerquery/build_product_key.m.
+
+Gross Profit =
+[Total Revenue] - [Total COGS]
+
+Gross Margin % =
+DIVIDE ( [Gross Profit], [Total Revenue] )
+
+Average Unit Cost =
+DIVIDE ( [Total COGS], [Total Units Sold] )
+
+Average Margin per Unit =
+DIVIDE ( [Gross Profit], [Total Units Sold] )
+
+
+// ============================================================
+// FOLDER: 03. Operating Expenses
+// ============================================================
+
+Total Operating Expenses =
+CALCULATE (
+    SUM ( FactExpenses[Amount] ),
+    DimAccount[Header Account] = "(-) Operating Expenses"
+)
+
+Labor Expenses =
+CALCULATE (
+    SUM ( FactExpenses[Amount] ),
+    DimAccount[Subheader Account] = "LABOR EXPENSES"
+)
+
+Administrative Expenses =
+CALCULATE (
+    SUM ( FactExpenses[Amount] ),
+    DimAccount[Subheader Account] = "ADMINISTRATIVE EXPENSES"
+)
+
+Other Operating Expenses =
+CALCULATE (
+    SUM ( FactExpenses[Amount] ),
+    DimAccount[Subheader Account] = "OTHER EXPENSES"
+)
+
+Expense Ratio % =
+// Every $1 of revenue, how many cents go to OpEx.
+DIVIDE ( [Total Operating Expenses], [Total Revenue] )
+
+
+// ============================================================
+// FOLDER: 04. Income Statement (P&L)
+// ============================================================
+
+Operating Income =
+[Gross Profit] - [Total Operating Expenses]
+
+Operating Margin % =
+DIVIDE ( [Operating Income], [Total Revenue] )
+
+Net Income =
+// Generalized P&L rollup using DimAccount[Sign] so the same
+// measure keeps working if discount or other-income accounts
+// are populated with data in the future — no hardcoded add/subtract.
+SUMX (
+    VALUES ( DimAccount[Header Account] ),
+    CALCULATE ( SUM ( FactExpenses[Amount] ) * MAX ( DimAccount[Sign] ) )
+) + [Total Revenue]
+
+EBIT Bridge Value =
+// Utility measure that powers the waterfall/decomposition visuals —
+// returns the correct step value depending on which P&L line is
+// in filter context (used with a disconnected "P&L Step" table).
+SWITCH (
+    TRUE (),
+    ISFILTERED ( 'P&L Steps'[Step] ) && SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Gross Revenue", [Total Revenue],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Cost of Sales", -[Total COGS],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Gross Margin", [Gross Profit],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Labor Expenses", -[Labor Expenses],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Administrative Expenses", -[Administrative Expenses],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Other Expenses", -[Other Operating Expenses],
+    SELECTEDVALUE ( 'P&L Steps'[Step] ) = "Operating Income", [Operating Income],
+    BLANK ()
+)
+
+
+// ============================================================
+// FOLDER: 05. What-If / Scenario Analysis
+// ============================================================
+// Requires a What-If Parameter created via
+// Modeling > New Parameter > Numeric Range:
+//   Name: Price Adjustment %
+//   Data type: Decimal, Min -20, Max 20, Increment 1, Default 0
+// This generates a disconnected table 'Price Adjustment %' with
+// column [Price Adjustment % Value].
+
+Selected Price Adjustment % =
+SELECTEDVALUE ( 'Price Adjustment %'[Price Adjustment % Value], 0 ) / 100
+
+Simulated Revenue =
+[Total Revenue] * ( 1 + [Selected Price Adjustment %] )
+
+Simulated Gross Profit =
+[Simulated Revenue] - [Total COGS]
+// COGS is intentionally held constant under a pure price-lever
+// scenario: a price change does not change unit cost.
+
+Simulated Operating Income =
+[Simulated Gross Profit] - [Total Operating Expenses]
+
+Simulated Operating Margin % =
+DIVIDE ( [Simulated Operating Income], [Simulated Revenue] )
+
+Operating Income Delta vs. Base =
+[Simulated Operating Income] - [Operating Income]
+
+
+// ============================================================
+// FOLDER: 06. Sales Performance
+// ============================================================
+
+Revenue by Top Salesperson Rank =
+RANKX ( ALL ( DimSalesTeam[Salesperson] ), [Total Revenue], , DESC )
+
+Team Revenue Share % =
+DIVIDE ( [Total Revenue], CALCULATE ( [Total Revenue], ALL ( DimSalesTeam[Team] ) ) )
+
+Active Salespeople =
+DISTINCTCOUNT ( DimSalesTeam[Salesperson] )
+
+Revenue per Salesperson =
+DIVIDE ( [Total Revenue], [Active Salespeople] )

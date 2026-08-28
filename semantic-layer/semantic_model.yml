@@ -1,0 +1,145 @@
+# ================================================================
+# PORTABLE SEMANTIC LAYER SPECIFICATION
+# ----------------------------------------------------------------
+# This file is the tool-agnostic source of truth for every metric,
+# dimension, and entity in the model. measures.dax (Power BI) is a
+# generated implementation of the definitions below — if the two
+# ever disagree, this file wins. Written in a dbt/MetricFlow-style
+# schema so the same metric catalog can be dropped into a dbt
+# Semantic Layer, Cube, or any other metrics-as-code tool later
+# without re-deriving business logic from scratch.
+# ================================================================
+
+semantic_models:
+
+  - name: fact_revenue
+    description: "One row per sales order line. FY2019, 146,151 rows."
+    entities:
+      - { name: order_line, type: primary, expr: "Order Number" }
+      - { name: product, type: foreign, expr: "Product Key" }
+      - { name: salesperson, type: foreign, expr: "Salesperson ID" }
+      - { name: order_date, type: foreign, expr: "Order Date" }
+    dimensions:
+      - { name: order_date,  type: time, type_params: { time_granularity: day } }
+      - { name: team,        type: categorical, expr: "Team" }
+      - { name: supervisor,  type: categorical, expr: "Supervisor" }
+    measures:
+      - { name: sales_amount, agg: sum,           expr: "Sales Amount" }
+      - { name: qty_items,    agg: sum,           expr: "Qty Items" }
+      - { name: order_count,  agg: count_distinct, expr: "Order Number" }
+
+  - name: fact_expenses
+    description: "One row per operating-expense account, per month, FY2019. 204 rows (17 accounts x 12 months)."
+    entities:
+      - { name: expense_line, type: primary, expr: "Account ID || Period" }
+      - { name: account,      type: foreign, expr: "Account ID" }
+      - { name: period,       type: foreign, expr: "Period" }
+    dimensions:
+      - { name: period, type: time, type_params: { time_granularity: month } }
+    measures:
+      - { name: expense_amount, agg: sum, expr: "Amount" }
+
+  - name: dim_product
+    description: "667 SKUs. Product Key is a derived numeric join key — see star_schema.md."
+    entities:
+      - { name: product, type: primary, expr: "Product Key" }
+    dimensions:
+      - { name: product_name, type: categorical, expr: "Product" }
+      - { name: group,        type: categorical, expr: "Group" }
+      - { name: category,     type: categorical, expr: "Category" }
+      - { name: supplier,     type: categorical, expr: "Supplier" }
+    measures:
+      - { name: unit_cost, agg: average, expr: "Unit Cost" }
+
+  - name: dim_account
+    description: "17-account chart of accounts, 3-level hierarchy (Header > Subheader > Detailed Account)."
+    entities:
+      - { name: account, type: primary, expr: "Account ID" }
+    dimensions:
+      - { name: header_account,    type: categorical, expr: "Header Account" }
+      - { name: subheader_account, type: categorical, expr: "Subheader Account" }
+      - { name: detailed_account,  type: categorical, expr: "Detailed Account" }
+      - { name: sign,               type: categorical, expr: "Sign" }
+
+# ================================================================
+# METRICS — business definitions, engine-independent.
+# `type_params.expr` uses SQL-flavored pseudocode; the DAX
+# equivalent for each metric lives in measures.dax under the
+# folder named in `dax_folder`.
+# ================================================================
+metrics:
+
+  - name: total_revenue
+    type: simple
+    type_params: { measure: sales_amount }
+    dax_folder: "01. Revenue"
+
+  - name: total_cogs
+    type: derived
+    type_params:
+      expr: "sum(fact_revenue.qty_items * dim_product.unit_cost)"
+    description: "Units sold multiplied by unit cost, joined through Product Key."
+    dax_folder: "02. Cost & Margin"
+
+  - name: gross_profit
+    type: derived
+    type_params: { expr: "total_revenue - total_cogs" }
+    dax_folder: "02. Cost & Margin"
+
+  - name: gross_margin_pct
+    type: ratio
+    type_params: { numerator: gross_profit, denominator: total_revenue }
+    dax_folder: "02. Cost & Margin"
+
+  - name: total_operating_expenses
+    type: simple
+    type_params:
+      measure: expense_amount
+      filter: "dim_account.header_account = '(-) Operating Expenses'"
+    dax_folder: "03. Operating Expenses"
+
+  - name: operating_income
+    type: derived
+    type_params: { expr: "gross_profit - total_operating_expenses" }
+    dax_folder: "04. Income Statement (P&L)"
+
+  - name: operating_margin_pct
+    type: ratio
+    type_params: { numerator: operating_income, denominator: total_revenue }
+    dax_folder: "04. Income Statement (P&L)"
+
+  - name: average_order_value
+    type: ratio
+    type_params: { numerator: total_revenue, denominator: order_count }
+    dax_folder: "01. Revenue"
+
+  - name: revenue_mom_growth_pct
+    type: derived
+    type_params:
+      expr: "(total_revenue - total_revenue[period_offset: -1]) / total_revenue[period_offset: -1]"
+    dax_folder: "01. Revenue"
+
+  - name: simulated_operating_income
+    type: derived
+    type_params:
+      expr: "(total_revenue * (1 + price_adjustment_pct)) - total_cogs - total_operating_expenses"
+    description: >
+      Price-elasticity scenario metric. price_adjustment_pct is a
+      user-controlled parameter (What-If Parameter in Power BI,
+      an ad-hoc input variable in any other engine). COGS is held
+      constant because a price lever does not change unit cost.
+    dax_folder: "05. What-If / Scenario Analysis"
+
+# ================================================================
+# VALIDATED AGAINST ACTUAL FY2019 DATA (see /data/raw)
+# ================================================================
+reference_values:
+  total_revenue: 9681526.93
+  total_cogs: 5662680.00
+  gross_profit: 4018846.93
+  gross_margin_pct: 0.415
+  total_operating_expenses: 1849758.00
+  operating_income: 2169088.93
+  operating_margin_pct: 0.224
+  total_orders: 30847
+  average_order_value: 313.85

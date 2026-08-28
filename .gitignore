@@ -1,0 +1,15 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Power BI temp files
+*.pbix.bak
+~$*.pbix
+
+# Excel temp/lock files
+~$*.xlsx
+
+# Python (if analysis scripts are added later)
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
